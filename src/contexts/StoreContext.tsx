@@ -28,6 +28,7 @@ interface StoreCustomizations {
   featuredProductIds: string[]; // IDs dos produtos em destaque (aparecem abaixo do PromoBanner)
   minimumOrderValue: number; // Valor mínimo do pedido em centavos
   showFixedButton: boolean; // Mostrar botão flutuante na página de produto
+  showFeaturedProducts: boolean; // Mostrar seção de produtos em destaque na página inicial
 }
 
 interface OperatingDay {
@@ -454,6 +455,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         minimumOrderValue: data.minimum_order_value ?? 0,
         showFixedButton: data.show_fixed_button !== null && data.show_fixed_button !== undefined 
           ? data.show_fixed_button 
+          : true,
+        showFeaturedProducts: data.show_featured_products !== null && data.show_featured_products !== undefined 
+          ? data.show_featured_products 
           : true,
       };
 

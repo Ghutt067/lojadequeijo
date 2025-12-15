@@ -14,6 +14,8 @@ interface HomeProps {
 
 function Home({ previewMode = false }: HomeProps) {
   const mainContentRef = useRef<HTMLElement>(null);
+  const sectionsNavRef = useRef<HTMLDivElement>(null);
+  const sectionsNavOriginalTopRef = useRef<number | null>(null);
   const location = useLocation();
   const { searchTerm, isSearchOpen } = useSearch();
   const { hasItems } = useCart();
@@ -25,6 +27,7 @@ function Home({ previewMode = false }: HomeProps) {
   const [isExiting, setIsExiting] = useState(false);
   const [scrollRestored, setScrollRestored] = useState(false);
   const hasRestoredScroll = useRef(false);
+  const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
 
   // Desabilitar scroll automático do browser e garantir topo na primeira carga
   useEffect(() => {
@@ -437,16 +440,6 @@ function Home({ previewMode = false }: HomeProps) {
         return;
       }
 
-      // Verificar se a seção já está visível (com margem maior)
-      const rect = targetElement.getBoundingClientRect();
-      const scrollTop = window.scrollY || document.documentElement.scrollTop;
-      
-      // Se o topo do elemento está entre -50px e 100px da viewport, considera visível
-      if (rect.top >= -50 && rect.top <= 100) {
-        // Seção já está visível, não rolar
-        return;
-      }
-
       // Calcular altura do header fixo (se existir)
       const fixedHeader = document.querySelector('.fixed-header') as HTMLElement;
       let headerHeight = 0;
@@ -454,11 +447,31 @@ function Home({ previewMode = false }: HomeProps) {
         headerHeight = fixedHeader.offsetHeight || 0;
       }
 
+      // Sempre considerar a altura do sections-navigation em mobile (pode estar fixo ou não)
+      const sectionsNav = document.querySelector('.sections-navigation') as HTMLElement;
+      let sectionsNavHeight = 0;
+      if (sectionsNav && window.innerWidth < 768) {
+        sectionsNavHeight = sectionsNav.offsetHeight || 0;
+      }
+
+      // Calcular offset total (header + sections-navigation + margem)
+      const totalOffset = headerHeight + sectionsNavHeight + 20;
+
+      // Verificar se a seção já está visível considerando o offset
+      const rect = targetElement.getBoundingClientRect();
+      const scrollTop = window.scrollY || document.documentElement.scrollTop;
+      
+      // Se o topo do elemento está na posição correta (considerando o offset), não rolar
+      if (rect.top >= (headerHeight + sectionsNavHeight) && rect.top <= (headerHeight + sectionsNavHeight + 50)) {
+        // Seção já está visível na posição correta
+        return;
+      }
+
       // Calcular a posição absoluta do elemento usando getBoundingClientRect
       const elementTop = rect.top + scrollTop;
 
-      // Rolar suavemente até a seção, considerando o header fixo
-      const targetScroll = elementTop - headerHeight - 20; // Offset para não colar no topo
+      // Rolar suavemente até a seção, considerando o header fixo e o sections-navigation
+      const targetScroll = elementTop - totalOffset;
 
       // Forçar scroll mesmo que seja 0 para garantir que funcione
       window.scrollTo({
@@ -473,37 +486,72 @@ function Home({ previewMode = false }: HomeProps) {
   const isMouseDownRef = useRef<boolean>(false);
   const isDraggingRef = useRef<boolean>(false);
   const dragStartXRef = useRef<number>(0);
+  const dragStartYRef = useRef<number>(0);
   const startXRef = useRef<number>(0);
   const scrollLeftRef = useRef<number>(0);
   const hasDraggedRef = useRef<boolean>(false);
 
   // Efeito para criar scroll infinito no carrossel
   useEffect(() => {
+    // Aguardar que o scroll seja restaurado antes de inicializar o carrossel
+    // Isso garante que o DOM está totalmente renderizado
+    if (!scrollRestored) return;
+    
     const carousel = featuredCarouselRef.current;
     const featuredProductIds = store?.customizations?.featuredProductIds || [];
     
     if (!carousel || featuredProductIds.length === 0 || searchTerm.trim()) return;
 
+    // Aguardar que os produtos sejam renderizados
+    const productCards = carousel.querySelectorAll('.product-card');
+    if (productCards.length === 0) {
+      // Se não há cards ainda, aguardar um pouco mais
+      const checkCards = setInterval(() => {
+        const cards = carousel.querySelectorAll('.product-card');
+        if (cards.length > 0) {
+          clearInterval(checkCards);
+        }
+      }, 100);
+      
+      return () => clearInterval(checkCards);
+    }
+
     let isResetting = false;
     let rafId: number | null = null;
+    let checkInterval: ReturnType<typeof setInterval> | null = null;
+    let lastScrollLeft = 0;
+    let scrollStuckCount = 0;
 
     const handleScroll = () => {
       if (!carousel || isResetting) return;
       
       const scrollLeft = carousel.scrollLeft;
       const scrollWidth = carousel.scrollWidth;
+      const clientWidth = carousel.clientWidth;
       
-      if (scrollWidth === 0) return; // Ainda não calculado
+      if (scrollWidth === 0 || clientWidth === 0) return; // Ainda não calculado
       
       const oneSetWidth = scrollWidth / 3;
       
       if (oneSetWidth === 0) return; // Ainda não calculado
 
+      // Detectar se o scroll está "travado" (não mudou)
+      if (Math.abs(scrollLeft - lastScrollLeft) < 1) {
+        scrollStuckCount++;
+      } else {
+        scrollStuckCount = 0;
+      }
+      lastScrollLeft = scrollLeft;
+
+      // Threshold maior para mobile (300px em vez de 200px) para garantir que funcione
+      const threshold = window.innerWidth < 768 ? 300 : 200;
+
       // Se chegou perto do final (terceira cópia), voltar para a posição equivalente na segunda cópia
-      if (scrollLeft >= oneSetWidth * 2 - 200) {
+      if (scrollLeft >= oneSetWidth * 2 - threshold) {
         isResetting = true;
         const offset = scrollLeft - (oneSetWidth * 2);
         const newScrollLeft = oneSetWidth + offset;
+        // Usar scrollLeft diretamente para garantir que funcione
         carousel.scrollLeft = newScrollLeft;
         
         if (rafId) {
@@ -512,12 +560,14 @@ function Home({ previewMode = false }: HomeProps) {
         rafId = requestAnimationFrame(() => {
           isResetting = false;
           rafId = null;
+          lastScrollLeft = newScrollLeft;
         });
       }
       // Se voltou para antes do início (primeira cópia), ir para a posição equivalente na segunda cópia
-      else if (scrollLeft <= 200) {
+      else if (scrollLeft <= threshold) {
         isResetting = true;
         const newScrollLeft = oneSetWidth + scrollLeft;
+        // Usar scrollLeft diretamente para garantir que funcione
         carousel.scrollLeft = newScrollLeft;
         
         if (rafId) {
@@ -526,42 +576,368 @@ function Home({ previewMode = false }: HomeProps) {
         rafId = requestAnimationFrame(() => {
           isResetting = false;
           rafId = null;
+          lastScrollLeft = newScrollLeft;
+        });
+      }
+      // Se o scroll está travado e não está na posição correta, forçar reset
+      else if (scrollStuckCount > 10 && (scrollLeft < oneSetWidth * 0.5 || scrollLeft > oneSetWidth * 2.5)) {
+        isResetting = true;
+        const newScrollLeft = oneSetWidth;
+        carousel.scrollLeft = newScrollLeft;
+        scrollStuckCount = 0;
+        rafId = requestAnimationFrame(() => {
+          isResetting = false;
+          rafId = null;
+          lastScrollLeft = newScrollLeft;
         });
       }
     };
 
     // Aguardar múltiplos frames para garantir que o DOM está totalmente renderizado
-    const initCarousel = () => {
-      if (carousel && carousel.scrollWidth > 0) {
-        const oneSetWidth = carousel.scrollWidth / 3;
-        if (oneSetWidth > 0) {
-          carousel.scrollLeft = oneSetWidth;
-        } else {
-          // Se ainda não calculou, tentar novamente
-          requestAnimationFrame(initCarousel);
+    const initCarousel = (force = false) => {
+      if (!carousel) return;
+      
+      // Forçar layout recalculation no mobile para garantir que scrollWidth seja calculado
+      if (window.innerWidth < 768) {
+        void carousel.offsetWidth;
+      }
+      
+      const scrollWidth = carousel.scrollWidth;
+      const clientWidth = carousel.clientWidth;
+      
+      if (scrollWidth === 0 || clientWidth === 0) {
+        setTimeout(() => initCarousel(force), 50);
+        return;
+      }
+      
+      const oneSetWidth = scrollWidth / 3;
+      
+      if (oneSetWidth > 0) {
+        const currentScroll = carousel.scrollLeft;
+        const isInMiddleSet = currentScroll >= oneSetWidth * 0.5 && currentScroll <= oneSetWidth * 2.5;
+        
+        // Inicializar se:
+        // 1. Não está na posição correta E está em 0 (primeira carga)
+        // 2. OU se está forçado E não está na posição correta (quando volta para a home)
+        if ((!isInMiddleSet && currentScroll === 0) || (force && !isInMiddleSet)) {
+          // Usar requestAnimationFrame para garantir que o scroll seja aplicado suavemente
+          requestAnimationFrame(() => {
+            carousel.scrollLeft = oneSetWidth;
+            lastScrollLeft = oneSetWidth;
+          });
         }
       } else {
-        requestAnimationFrame(initCarousel);
+        setTimeout(() => initCarousel(force), 50);
       }
     };
 
-    // Inicializar após um pequeno delay para garantir que os produtos foram renderizados
-    setTimeout(() => {
-      initCarousel();
-    }, 100);
+    // Inicializar após múltiplos delays para garantir que os produtos foram renderizados
+    const initTimeouts: ReturnType<typeof setTimeout>[] = [];
+    
+    // Verificar se veio de navegação (não é primeira carga)
+    const isNavigationActive = sessionStorage.getItem('navigationActive') === 'true';
+    
+    // Se veio de navegação, forçar inicialização; caso contrário, só inicializar se necessário
+    [100, 300, 500, 800].forEach((delay) => {
+      const timeout = setTimeout(() => {
+        initCarousel(isNavigationActive);
+      }, delay);
+      initTimeouts.push(timeout);
+    });
 
-    carousel.addEventListener('scroll', handleScroll, { passive: true });
+    // Adicionar listener de scroll
+    // No mobile, usar capture phase para garantir que seja capturado
+    const scrollOptions = window.innerWidth < 768 
+      ? { passive: true, capture: false } 
+      : { passive: true };
+    
+    carousel.addEventListener('scroll', handleScroll, scrollOptions);
+    
+    // Adicionar listener de touchend para garantir que o scroll seja verificado após o toque
+    const handleTouchEnd = () => {
+      if (carousel && !isResetting) {
+        setTimeout(() => {
+          handleScroll();
+        }, 50);
+      }
+    };
+    carousel.addEventListener('touchend', handleTouchEnd, { passive: true });
+    
+    // Verificar periodicamente para garantir que o scroll infinito funcione
+    // mesmo se o evento scroll não disparar corretamente
+    // No mobile, usar intervalo mais frequente
+    const intervalDelay = window.innerWidth < 768 ? 50 : 100;
+    checkInterval = setInterval(() => {
+      if (!carousel || isResetting) return;
+      
+      // Forçar layout recalculation no mobile
+      if (window.innerWidth < 768) {
+        void carousel.offsetWidth;
+      }
+      
+      const scrollWidth = carousel.scrollWidth;
+      const clientWidth = carousel.clientWidth;
+      
+      if (scrollWidth > 0 && clientWidth > 0) {
+        handleScroll();
+      }
+    }, intervalDelay);
 
     return () => {
       carousel.removeEventListener('scroll', handleScroll);
+      carousel.removeEventListener('touchend', handleTouchEnd);
       if (rafId) {
         cancelAnimationFrame(rafId);
       }
+      if (checkInterval) {
+        clearInterval(checkInterval);
+      }
+      // Limpar todos os timeouts de inicialização
+      initTimeouts.forEach(timeout => clearTimeout(timeout));
     };
-  }, [store?.customizations?.featuredProductIds, searchTerm, products.length]);
+  }, [store?.customizations?.featuredProductIds, searchTerm, products.length, scrollRestored, location.pathname]);
+
+  // Detectar qual seção está visível na tela e destacar o botão correspondente
+  useEffect(() => {
+    if (searchTerm.trim() || filteredSets.length === 0) {
+      setActiveSectionId(null);
+      return;
+    }
+
+    const detectActiveSection = () => {
+      const sections = filteredSets.map(set => {
+        const sectionId = getSectionId(set.id, set.name);
+        const sectionElement = document.getElementById(sectionId);
+        return { set, sectionId, element: sectionElement };
+      }).filter(item => item.element !== null);
+
+      if (sections.length === 0) return;
+
+      // Calcular altura do header fixo e sections-navigation (se estiver fixo)
+      const fixedHeader = document.querySelector('.fixed-header') as HTMLElement;
+      const sectionsNav = document.querySelector('.sections-navigation') as HTMLElement;
+      let offset = 0;
+      
+      if (fixedHeader && window.innerWidth < 768) {
+        offset += fixedHeader.offsetHeight || 0;
+      }
+      
+      if (sectionsNav && window.innerWidth < 768) {
+        const isFixed = sectionsNav.style.position === 'fixed';
+        if (isFixed) {
+          offset += sectionsNav.offsetHeight || 0;
+        }
+      }
+
+      // Calcular viewport considerando o offset do header e sections-navigation
+      const viewportTop = window.scrollY + offset;
+      const viewportBottom = window.scrollY + window.innerHeight;
+
+      // Encontrar todas as seções visíveis
+      const visibleSections = sections
+        .map(({ sectionId, element }) => {
+          if (!element) return null;
+          
+          const rect = element.getBoundingClientRect();
+          const elementTop = rect.top + window.scrollY;
+          const elementBottom = elementTop + rect.height;
+          
+          // Verificar se a seção está visível na viewport
+          // Uma seção é considerada visível se:
+          // 1. O topo está acima do viewport mas o fundo está dentro
+          // 2. O topo está dentro do viewport
+          // 3. A seção está completamente dentro do viewport
+          const isVisible = (
+            (elementTop < viewportBottom && elementBottom > viewportTop)
+          );
+          
+          if (isVisible) {
+            // Calcular quanto da seção está visível
+            const visibleTop = Math.max(elementTop, viewportTop);
+            const visibleBottom = Math.min(elementBottom, viewportBottom);
+            const visibleHeight = Math.max(0, visibleBottom - visibleTop);
+            const visibilityRatio = visibleHeight / rect.height;
+            
+            return {
+              sectionId,
+              elementTop,
+              elementBottom,
+              visibilityRatio
+            };
+          }
+          return null;
+        })
+        .filter(item => item !== null) as Array<{
+          sectionId: string;
+          elementTop: number;
+          elementBottom: number;
+          visibilityRatio: number;
+        }>;
+
+      if (visibleSections.length === 0) {
+        // Se nenhuma seção está visível, destacar a primeira seção que está acima da viewport
+        const sectionsAbove = sections
+          .map(({ sectionId, element }) => {
+            if (!element) return null;
+            const rect = element.getBoundingClientRect();
+            const elementTop = rect.top + window.scrollY;
+            return { sectionId, elementTop };
+          })
+          .filter(item => item !== null && item.elementTop < viewportTop)
+          .sort((a, b) => (b?.elementTop || 0) - (a?.elementTop || 0));
+        
+        if (sectionsAbove.length > 0) {
+          setActiveSectionId(sectionsAbove[0]?.sectionId || null);
+        } else {
+          setActiveSectionId(null);
+        }
+        return;
+      }
+
+      // Se há múltiplas seções visíveis, destacar a que está mais abaixo (maior elementTop)
+      const sortedVisible = visibleSections.sort((a, b) => {
+        // Primeiro ordenar por posição (mais abaixo = maior elementTop)
+        if (Math.abs(a.elementTop - b.elementTop) > 50) {
+          return b.elementTop - a.elementTop;
+        }
+        // Se estão muito próximas, ordenar por visibilidade
+        return b.visibilityRatio - a.visibilityRatio;
+      });
+
+      setActiveSectionId(sortedVisible[0]?.sectionId || null);
+    };
+
+    // Executar imediatamente
+    detectActiveSection();
+
+    // Adicionar listener de scroll
+    window.addEventListener('scroll', detectActiveSection, { passive: true });
+    window.addEventListener('resize', detectActiveSection, { passive: true });
+
+    return () => {
+      window.removeEventListener('scroll', detectActiveSection);
+      window.removeEventListener('resize', detectActiveSection);
+    };
+  }, [filteredSets, searchTerm, scrollRestored]);
+
+  // Fazer sections-navigation ficar fixo abaixo do promo-banner quando scroll passar
+  useEffect(() => {
+    // Apenas em mobile (onde o header é fixo)
+    if (window.innerWidth >= 768) {
+      return;
+    }
+
+    let placeholder: HTMLDivElement | null = null;
+
+    const handleScroll = () => {
+      const sectionsNav = sectionsNavRef.current;
+      const fixedHeader = document.querySelector('.fixed-header') as HTMLElement;
+      const mainContent = sectionsNav?.closest('.main-content') as HTMLElement;
+
+      if (!sectionsNav || !fixedHeader || !mainContent) return;
+
+      // Salvar a posição original na primeira vez (quando não está fixo)
+      if (sectionsNav.style.position !== 'fixed' && sectionsNavOriginalTopRef.current === null) {
+        const rect = sectionsNav.getBoundingClientRect();
+        sectionsNavOriginalTopRef.current = rect.top + window.scrollY;
+      }
+
+      const headerHeight = fixedHeader.offsetHeight;
+      const scrollY = window.scrollY || window.pageYOffset;
+      
+      // Calcular a posição original do elemento no documento
+      const originalTop = sectionsNavOriginalTopRef.current;
+      
+      // Só ficar fixo quando o scroll passou da posição original menos a altura do header
+      // Ou seja, quando o elemento estiver prestes a sair da tela
+      const shouldBeFixed = originalTop !== null && scrollY >= (originalTop - headerHeight);
+
+      if (shouldBeFixed) {
+        // Criar placeholder se não existir
+        if (!placeholder) {
+          placeholder = document.createElement('div');
+          placeholder.style.height = `${sectionsNav.offsetHeight}px`;
+          placeholder.style.width = '100%';
+          placeholder.style.visibility = 'hidden';
+          placeholder.style.pointerEvents = 'none';
+          placeholder.className = 'sections-navigation-placeholder';
+          sectionsNav.parentNode?.insertBefore(placeholder, sectionsNav);
+        }
+        
+        // Calcular a posição left baseada no main-content
+        const mainContentRect = mainContent.getBoundingClientRect();
+        const leftOffset = mainContentRect.left;
+        
+        // Ficar fixo abaixo do fixed-header, mantendo o padding do main-content
+        sectionsNav.style.position = 'fixed';
+        sectionsNav.style.top = `${headerHeight}px`;
+        sectionsNav.style.left = `${leftOffset}px`;
+        sectionsNav.style.width = `${mainContentRect.width}px`;
+        sectionsNav.style.zIndex = '999';
+        sectionsNav.style.backgroundColor = 'var(--store-background-color, #FFFFFF)';
+        sectionsNav.style.marginLeft = '0';
+        sectionsNav.style.marginRight = '0';
+      } else {
+        // Remover placeholder se existir
+        if (placeholder && placeholder.parentNode) {
+          placeholder.parentNode.removeChild(placeholder);
+          placeholder = null;
+        }
+        
+        // Voltar ao normal quando o scroll voltar
+        sectionsNav.style.position = '';
+        sectionsNav.style.top = '';
+        sectionsNav.style.left = '';
+        sectionsNav.style.width = '';
+        sectionsNav.style.zIndex = '';
+        sectionsNav.style.backgroundColor = '';
+        sectionsNav.style.marginLeft = '';
+        sectionsNav.style.marginRight = '';
+        // Resetar a referência da posição original quando voltar ao topo
+        if (scrollY < 100) {
+          sectionsNavOriginalTopRef.current = null;
+        }
+      }
+    };
+
+    // Executar imediatamente
+    handleScroll();
+
+    // Adicionar listeners
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', handleScroll);
+
+    // Observar mudanças no DOM
+    const observer = new MutationObserver(handleScroll);
+    const fixedHeader = document.querySelector('.fixed-header');
+    if (fixedHeader) {
+      observer.observe(fixedHeader, { 
+        childList: true, 
+        subtree: true, 
+        attributes: true,
+        attributeFilter: ['style', 'class']
+      });
+    }
+
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleScroll);
+      observer.disconnect();
+      // Remover placeholder se existir
+      if (placeholder && placeholder.parentNode) {
+        placeholder.parentNode.removeChild(placeholder);
+      }
+    };
+  }, [store, isSearchOpen, filteredSets.length]);
 
   // Renderizar produtos em destaque
   const renderFeaturedProducts = () => {
+    // Verificar se a exibição de produtos em destaque está habilitada
+    const showFeaturedProducts = store?.customizations?.showFeaturedProducts ?? true;
+    if (!showFeaturedProducts) {
+      return null;
+    }
+
     const featuredProductIds = store?.customizations?.featuredProductIds || [];
     
     if (featuredProductIds.length === 0 || searchTerm.trim()) {
@@ -581,7 +957,7 @@ function Home({ previewMode = false }: HomeProps) {
     const duplicatedProducts = [...featuredProducts, ...featuredProducts, ...featuredProducts];
 
     return (
-      <div className="featured-products-section" style={{ marginBottom: '32px' }}>
+      <div className="featured-products-section" style={{ marginBottom: '26px' }}>
         <h2 className="section-title" style={{ marginBottom: '16px' }}>Produtos em Destaque</h2>
         <div className="featured-products-carousel-wrapper">
           <div 
@@ -598,6 +974,7 @@ function Home({ previewMode = false }: HomeProps) {
               
               isMouseDownRef.current = true;
               dragStartXRef.current = e.clientX;
+              dragStartYRef.current = e.clientY;
               isDraggingRef.current = false;
               hasDraggedRef.current = false;
               startXRef.current = e.pageX - featuredCarouselRef.current.offsetLeft;
@@ -647,11 +1024,32 @@ function Home({ previewMode = false }: HomeProps) {
             onMouseMove={(e) => {
               if (!featuredCarouselRef.current || !isMouseDownRef.current) return;
               
-              // Só ativa drag se o mouse estiver pressionado E houver movimento significativo
+              // Calcular movimento horizontal e vertical
+              const moveDistanceX = Math.abs(e.clientX - dragStartXRef.current);
+              const moveDistanceY = Math.abs(e.clientY - dragStartYRef.current);
+              
+              // Se o movimento vertical for maior que o horizontal, não ativar drag
+              // Isso permite que o scroll vertical da página funcione normalmente
+              if (moveDistanceY > moveDistanceX && moveDistanceY > 5) {
+                // Se está fazendo scroll vertical, cancelar o drag
+                isMouseDownRef.current = false;
+                isDraggingRef.current = false;
+                hasDraggedRef.current = false;
+                featuredCarouselRef.current.style.cursor = 'grab';
+                featuredCarouselRef.current.style.userSelect = 'auto';
+                
+                // Restaurar pointer-events dos cards
+                const cards = featuredCarouselRef.current.querySelectorAll('.product-card');
+                cards.forEach(card => {
+                  (card as HTMLElement).style.pointerEvents = '';
+                });
+                return;
+              }
+              
+              // Só ativa drag se o mouse estiver pressionado E houver movimento horizontal significativo
               if (!isDraggingRef.current) {
-                const moveDistance = Math.abs(e.clientX - dragStartXRef.current);
-                // Só ativa drag se moveu mais de 10px
-                if (moveDistance > 10) {
+                // Só ativa drag se moveu mais de 10px horizontalmente (threshold maior para evitar ativação acidental)
+                if (moveDistanceX > 10) {
                   isDraggingRef.current = true;
                   hasDraggedRef.current = true;
                   featuredCarouselRef.current.style.cursor = 'grabbing';
@@ -729,13 +1127,14 @@ function Home({ previewMode = false }: HomeProps) {
     }
 
     return (
-      <div className="sections-navigation" style={{ backgroundColor: '#e5e5e5' }}>
+      <div className="sections-navigation" ref={sectionsNavRef}>
         {filteredSets.map((set) => {
           const sectionId = getSectionId(set.id, set.name);
+          const isActive = activeSectionId === sectionId;
           return (
             <button
               key={set.id}
-              className="section-nav-button"
+              className={`section-nav-button ${isActive ? 'section-nav-button-active' : ''}`}
               onClick={() => scrollToSection(sectionId)}
             >
               {set.name}

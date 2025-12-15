@@ -151,6 +151,10 @@ export default function AdminPersonalization() {
   const isInitialFixedButtonLoadRef = useRef(true);
   const previousFixedButtonValueRef = useRef<boolean | null>(null);
 
+  // Refs para controle de salvamento dos produtos em destaque
+  const isInitialFeaturedProductsLoadRef = useRef(true);
+  const previousFeaturedProductsValueRef = useRef<boolean | null>(null);
+
   // Estados para produtos recomendados
   const [recommendedProductIds, setRecommendedProductIds] = useState<string[]>([]);
   const [availableProducts, setAvailableProducts] = useState<Product[]>([]);
@@ -169,6 +173,11 @@ export default function AdminPersonalization() {
   // Estado para botão flutuante
   const [showFixedButton, setShowFixedButton] = useState(true);
   const [savingFixedButton, setSavingFixedButton] = useState(false);
+
+  // Estado para produtos em destaque
+  const [showFeaturedProducts, setShowFeaturedProducts] = useState(true);
+  const [savingFeaturedProducts, setSavingFeaturedProducts] = useState(false);
+
 
   
   // Refs para controle de salvamento dos produtos recomendados
@@ -321,6 +330,15 @@ export default function AdminPersonalization() {
       if (previousFixedButtonValueRef.current === null) {
         isInitialFixedButtonLoadRef.current = true;
         previousFixedButtonValueRef.current = showFixedButtonToShow;
+      }
+
+      // Carregar valor de exibir produtos em destaque
+      const showFeaturedProductsToShow = customization?.showFeaturedProducts ?? true;
+      setShowFeaturedProducts(showFeaturedProductsToShow);
+      // Só resetar refs se for realmente a primeira carga (ref ainda não foi inicializado)
+      if (previousFeaturedProductsValueRef.current === null) {
+        isInitialFeaturedProductsLoadRef.current = true;
+        previousFeaturedProductsValueRef.current = showFeaturedProductsToShow;
       }
     }
   }, [store, store?.customizations]);
@@ -990,6 +1008,10 @@ export default function AdminPersonalization() {
   const saveFixedButtonTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSavingFixedButtonRef = useRef(false);
 
+  // Refs para timeout e controle de salvamento dos produtos em destaque
+  const saveFeaturedProductsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isSavingFeaturedProductsRef = useRef(false);
+
   // Salvar automaticamente quando showFixedButton mudar
   useEffect(() => {
     // Ignorar na primeira renderização
@@ -1092,6 +1114,109 @@ export default function AdminPersonalization() {
       }
     };
   }, [showFixedButton, store?.id, storeLoading, authLoading]);
+
+  // Salvar automaticamente quando showFeaturedProducts mudar
+  useEffect(() => {
+    // Ignorar na primeira renderização
+    if (isInitialFeaturedProductsLoadRef.current) {
+      isInitialFeaturedProductsLoadRef.current = false;
+      previousFeaturedProductsValueRef.current = showFeaturedProducts;
+      console.log('🔵 [FeaturedProducts] Primeira carga, ignorando:', showFeaturedProducts);
+      return;
+    }
+
+    // Não salvar se não houver store ou se estiver carregando
+    if (!store?.id || storeLoading || authLoading) {
+      console.log('🔵 [FeaturedProducts] Store não disponível ou carregando');
+      return;
+    }
+
+    // Não salvar se o valor não mudou
+    if (previousFeaturedProductsValueRef.current === showFeaturedProducts) {
+      console.log('🔵 [FeaturedProducts] Valor não mudou:', showFeaturedProducts);
+      return;
+    }
+
+    // Não salvar se já estiver salvando
+    if (isSavingFeaturedProductsRef.current) {
+      console.log('🔵 [FeaturedProducts] Já está salvando');
+      return;
+    }
+
+    // Capturar o valor atual antes de atualizar a referência
+    const valueToSave = showFeaturedProducts;
+    
+    console.log('✅ [FeaturedProducts] Iniciando salvamento:', {
+      anterior: previousFeaturedProductsValueRef.current,
+      novo: valueToSave
+    });
+    
+    // Atualizar valor anterior
+    previousFeaturedProductsValueRef.current = valueToSave;
+
+    // Limpar timeout anterior se existir
+    if (saveFeaturedProductsTimeoutRef.current) {
+      clearTimeout(saveFeaturedProductsTimeoutRef.current);
+    }
+
+    // Debounce: aguardar 500ms após a última mudança antes de salvar
+    setSavingFeaturedProducts(true);
+    saveFeaturedProductsTimeoutRef.current = setTimeout(async () => {
+      isSavingFeaturedProductsRef.current = true;
+      try {
+        // Buscar customização existente
+        const { data: existingCustomization } = await supabase
+          .from('store_customizations')
+          .select('id')
+          .eq('store_id', store.id)
+          .maybeSingle();
+
+        const updateData = {
+          show_featured_products: valueToSave,
+          updated_at: new Date().toISOString()
+        };
+        
+        console.log('💾 Salvando showFeaturedProducts:', valueToSave);
+
+        if (existingCustomization) {
+          // Atualizar existente
+          const { error: updateError } = await supabase
+            .from('store_customizations')
+            .update(updateData)
+            .eq('store_id', store.id);
+
+          if (updateError) throw updateError;
+        } else {
+          // Criar novo
+          const { error: insertError } = await supabase
+            .from('store_customizations')
+            .insert({
+              store_id: store.id,
+              ...updateData
+            });
+
+          if (insertError) throw insertError;
+        }
+
+        // Recarregar customizações
+        await reloadCustomizations();
+        setMessage('✅ Configuração dos produtos em destaque atualizada!');
+      } catch (error: any) {
+        console.error('Erro ao salvar configuração dos produtos em destaque:', error);
+        setMessage(`❌ Erro ao salvar: ${error.message || 'Erro desconhecido'}`);
+      } finally {
+        setSavingFeaturedProducts(false);
+        isSavingFeaturedProductsRef.current = false;
+      }
+    }, 500);
+
+    // Cleanup
+    return () => {
+      if (saveFeaturedProductsTimeoutRef.current) {
+        clearTimeout(saveFeaturedProductsTimeoutRef.current);
+      }
+    };
+  }, [showFeaturedProducts, store?.id, storeLoading, authLoading, reloadCustomizations]);
 
   // Refs para timeout e controle de salvamento dos produtos recomendados
   const saveRecommendedProductsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2832,6 +2957,8 @@ export default function AdminPersonalization() {
     }
   };
 
+
+
   if (authLoading || storeLoading) {
     return (
       <AdminLayout>
@@ -3549,9 +3676,31 @@ export default function AdminPersonalization() {
                   <label htmlFor="showFixedButtonToggle">Toggle</label>
                 </div>
               </div>
+
+              {/* Toggle para exibir produtos em destaque */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px', backgroundColor: '#f9f9f9', borderRadius: '8px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
+                  <label style={{ fontSize: '16px', fontWeight: '600', color: '#333', margin: 0 }}>
+                    Exibir produtos em destaque
+                  </label>
+                  <p style={{ fontSize: '13px', color: '#666', margin: 0 }}>
+                    Quando ativado, a seção de produtos em destaque aparece na página inicial da loja
+                  </p>
+                </div>
+                <div className="toggle-container" style={{ margin: 0, flexShrink: 0 }}>
+                  <input
+                    type="checkbox"
+                    id="showFeaturedProductsToggle"
+                    checked={showFeaturedProducts}
+                    onChange={(e) => setShowFeaturedProducts(e.target.checked)}
+                  />
+                  <label htmlFor="showFeaturedProductsToggle">Toggle</label>
+                </div>
+              </div>
             </div>
           </div>
         </div>
+
       </div>
     </AdminLayout>
   );

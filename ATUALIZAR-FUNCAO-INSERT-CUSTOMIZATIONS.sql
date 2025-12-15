@@ -32,7 +32,8 @@ BEGIN
         text_color,
         show_search,
         show_menu,
-        show_cart
+        show_cart,
+        show_featured_products
     ) VALUES (
         p_store_id,
         false,  -- Banner oculto por padrão
@@ -46,7 +47,8 @@ BEGIN
         '#000000',  -- Texto preto (padrão genérico)
         true,   -- Mostrar busca
         true,   -- Mostrar menu
-        true    -- Mostrar carrinho
+        true,   -- Mostrar carrinho
+        true    -- Mostrar produtos em destaque
     )
     RETURNING id INTO v_customization_id;
     

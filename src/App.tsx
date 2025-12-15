@@ -354,16 +354,17 @@ function App() {
       
       if (!isDesktop) {
         const fixedHeader = document.querySelector('.fixed-header') as HTMLElement;
-        let headerHeight = 120; // Valor padrão seguro
+        let headerHeight = 250; // Valor padrão seguro maior para evitar sobreposição inicial
         
-        if (headerRef.current) {
+        if (headerRef.current && headerRef.current.offsetHeight > 0) {
           headerHeight = headerRef.current.offsetHeight;
-        } else if (fixedHeader) {
+        } else if (fixedHeader && fixedHeader.offsetHeight > 0) {
           headerHeight = fixedHeader.offsetHeight;
         }
         
+        // Sempre usar um valor mínimo seguro
         if (headerHeight <= 0) {
-          headerHeight = 120;
+          headerHeight = 250;
         }
         
         const paddingTop = isSearchOpen ? `${headerHeight + 10}px` : `${headerHeight + 30}px`;
@@ -412,35 +413,41 @@ function App() {
         headerHeight = fixedHeader.offsetHeight;
       }
 
-      // Se a altura ainda não está disponível, usar valor padrão seguro
+      // Se a altura ainda não está disponível, usar valor padrão seguro maior
       if (headerHeight <= 0) {
-        headerHeight = 120; // Valor padrão seguro
+        headerHeight = 200; // Valor padrão seguro maior para evitar sobreposição
       }
 
       const paddingTop = isSearchOpen ? `${headerHeight + 10}px` : `${headerHeight + 30}px`;
       mainContent.style.paddingTop = paddingTop;
     };
 
+    // Executar imediatamente
+    updatePadding();
+
     // Aguardar que o DOM esteja pronto e o header renderizado
-    // Usar useLayoutEffect não é possível aqui, então vamos usar múltiplos métodos
-    
-    // Primeiro, aguardar o próximo frame para garantir que o header foi renderizado
+    // Usar múltiplos métodos para garantir que seja aplicado
     requestAnimationFrame(() => {
+      updatePadding();
       requestAnimationFrame(() => {
         updatePadding();
+        requestAnimationFrame(() => {
+          updatePadding();
+        });
       });
     });
 
-    // Executar imediatamente também
-    updatePadding();
-
-    // Usar múltiplos métodos para garantir que seja aplicado após o header estar pronto
+    // Múltiplos timeouts para garantir que seja aplicado mesmo se o header demorar a renderizar
+    // Aplicar imediatamente e em vários momentos
     setTimeout(updatePadding, 0);
+    setTimeout(updatePadding, 10);
     setTimeout(updatePadding, 50);
     setTimeout(updatePadding, 100);
     setTimeout(updatePadding, 200);
     setTimeout(updatePadding, 300);
-    setTimeout(updatePadding, 500); // Adicionar mais um timeout para garantir
+    setTimeout(updatePadding, 500);
+    setTimeout(updatePadding, 800);
+    setTimeout(updatePadding, 1000); // Timeout adicional para garantir
 
     window.addEventListener('resize', updatePadding);
     
@@ -486,15 +493,13 @@ function App() {
       }
     }
 
-    // Usar MutationObserver para detectar mudanças no header
-    const fixedHeader = document.querySelector('.fixed-header');
-    let observer: MutationObserver | null = null;
-    
-    if (fixedHeader) {
-      observer = new MutationObserver(() => {
-        updatePadding();
-      });
-      observer.observe(fixedHeader, {
+    // Observar mudanças no DOM do fixed-header para recalcular quando necessário
+    const observer = new MutationObserver(() => {
+      updatePadding();
+    });
+    const fixedHeaderForObserver = document.querySelector('.fixed-header');
+    if (fixedHeaderForObserver) {
+      observer.observe(fixedHeaderForObserver, {
         childList: true,
         subtree: true,
         attributes: true,
@@ -508,9 +513,7 @@ function App() {
         logoImage.removeEventListener('load', updatePadding);
         logoImage.removeEventListener('error', updatePadding);
       }
-      if (observer) {
-        observer.disconnect();
-      }
+      observer.disconnect();
     };
   }, [isSearchOpen, location, isCheckoutPage, isProductDetailsPage, isAdminPage]);
 
